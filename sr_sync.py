@@ -18,10 +18,19 @@ def download_report():
         try:
             page.goto(f"{PORTAL_URL}/login", timeout=60000)
             page.wait_for_selector("input[type=password]", timeout=30000)
-            page.locator("input[type=text]").first.fill(USER)
-            page.fill("input[type=password]", PASS)
+            page.get_by_placeholder("Login Id").click()
+            page.get_by_placeholder("Login Id").type(USER, delay=80)
+            page.get_by_placeholder("Password").click()
+            page.get_by_placeholder("Password").type(PASS, delay=80)
+            page.screenshot(path="before_login.png", full_page=True)
             page.get_by_role("button", name="Login").click()
-            page.wait_for_load_state("networkidle")
+            try:
+                page.wait_for_url(lambda u: "login" not in u, timeout=30000)
+            except Exception:
+                print("Still on login page after click")
+            page.wait_for_timeout(5000)
+            print("URL after login:", page.url)
+            print("Page text:", page.inner_text("body")[:500])
             page.screenshot(path="after_login.png", full_page=True)
 
             # TODO: report page and export button (needs your screenshots)
