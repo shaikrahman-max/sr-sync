@@ -13,6 +13,15 @@ FILE = "sr.xlsx"
 
 print("USER length:", len(USER), "| PASS length:", len(PASS), "| SHEET_ID length:", len(SHEET_ID))
 
+def log_response(r):
+    try:
+        if r.request.method in ("POST", "PUT"):
+            print("Portal reply:", r.status, r.url)
+            if r.status >= 400:
+                print("Reply text:", r.text()[:300])
+    except Exception:
+        pass
+
 def set_value(box, value):
     box.evaluate("""(el, v) => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -31,13 +40,11 @@ def download_report():
             accept_downloads=True,
         )
         page = context.new_page()
+        page.on("response", log_response)
         try:
             page.goto(f"{PORTAL_URL}/login", wait_until="networkidle", timeout=60000)
             page.wait_for_selector("input[type=password]", timeout=30000)
             page.wait_for_timeout(3000)
-
-            print("Inputs found:", page.locator("input").count())
-            print("Input HTML:", page.locator("input").evaluate_all("els => els.map(e => e.outerHTML)"))
 
             user_box = page.locator("input:not([type=password]):visible").first
             pass_box = page.locator("input[type=password]:visible").first
@@ -46,27 +53,14 @@ def download_report():
             page.keyboard.type(USER, delay=100)
             pass_box.click()
             page.keyboard.type(PASS, delay=100)
-            print("After typing -> login box:", len(user_box.input_value()), "| password box:", len(pass_box.input_value()))
 
             if len(user_box.input_value()) == 0:
                 set_value(user_box, USER)
             if len(pass_box.input_value()) == 0:
                 set_value(pass_box, PASS)
-            print("After fallback -> login box:", len(user_box.input_value()), "| password box:", len(pass_box.input_value()))
+            print("Boxes -> login:", len(user_box.input_value()), "| password:", len(pass_box.input_value()))
 
             page.screenshot(path="before_login.png", full_page=True)
-
-            page.get_by_role("button", name="Login").click()
-            page.wait_for_timeout(8000)
-                        def log_response(r):
-                try:
-                    if r.request.method in ("POST", "PUT"):
-                        print("Portal reply:", r.status, r.url)
-                        if r.status >= 400:
-                            print("Reply text:", r.text()[:300])
-                except Exception:
-                    pass
-            page.on("response", log_response)
 
             page.get_by_role("button", name="Login").click()
             try:
@@ -74,6 +68,7 @@ def download_report():
             except Exception:
                 print("Still on login page after 40 seconds")
             page.wait_for_timeout(3000)
+
             print("URL after login:", page.url)
             print("Page text:", page.inner_text("body")[:500])
             page.screenshot(path="after_login.png", full_page=True)
