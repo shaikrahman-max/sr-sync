@@ -1,0 +1,28 @@
+name: SR sync
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright pandas openpyxl gspread
+      - run: playwright install --with-deps chromium
+      - run: python sr_sync.py
+        env:
+          PORTAL_USER: ${{ secrets.PORTAL_USER }}
+          PORTAL_PASS: ${{ secrets.PORTAL_PASS }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GCP_CREDS: ${{ secrets.GCP_CREDS }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: error-screenshot
+          path: error.png
