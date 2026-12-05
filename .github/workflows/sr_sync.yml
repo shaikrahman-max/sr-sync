@@ -22,7 +22,10 @@ jobs:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GCP_CREDS: ${{ secrets.GCP_CREDS }}
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: error-screenshot
-          path: error.png
+          name: screenshots
+          path: |
+            error.png
+            after_login.png
+          if-no-files-found: ignore
