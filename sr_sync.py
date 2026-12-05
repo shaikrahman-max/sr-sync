@@ -5,12 +5,14 @@ import pandas as pd
 import gspread
 
 PORTAL_URL = "https://zenedspilot.zhl.in"
-USER = os.environ["PORTAL_USER"]
-PASS = os.environ["PORTAL_PASS"]
-SHEET_ID = os.environ["SHEET_ID"]
+USER = os.environ.get("PORTAL_USER", "")
+PASS = os.environ.get("PORTAL_PASS", "")
+SHEET_ID = os.environ.get("SHEET_ID", "")
 TAB = "SR_Data"
 FILE = "sr.xlsx"
-            print("USER length:", len(USER), "| PASS length:", len(PASS))
+
+print("USER length:", len(USER), "| PASS length:", len(PASS), "| SHEET_ID length:", len(SHEET_ID))
+
 def download_report():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -18,25 +20,25 @@ def download_report():
         try:
             page.goto(f"{PORTAL_URL}/login", timeout=60000)
             page.wait_for_selector("input[type=password]", timeout=30000)
-            page.get_by_placeholder("Login Id").click()
-            page.get_by_placeholder("Login Id").type(USER, delay=80)
-            page.get_by_placeholder("Password").click()
-            page.get_by_placeholder("Password").type(PASS, delay=80)
+
+            login_box = page.get_by_placeholder("Login Id")
+            pass_box = page.get_by_placeholder("Password")
+            login_box.click()
+            login_box.type(USER, delay=80)
+            pass_box.click()
+            pass_box.type(PASS, delay=80)
+
+            print("Login box length:", len(login_box.input_value()))
+            print("Password box length:", len(pass_box.input_value()))
             page.screenshot(path="before_login.png", full_page=True)
+
             page.get_by_role("button", name="Login").click()
-            try:
-                page.wait_for_url(lambda u: "login" not in u, timeout=30000)
-            except Exception:
-                print("Still on login page after click")
-            page.wait_for_timeout(5000)
+            page.wait_for_timeout(8000)
             print("URL after login:", page.url)
             print("Page text:", page.inner_text("body")[:500])
-            print("Login box length:", len(page.get_by_placeholder("Login Id").input_value()))
-            print("Password box length:", len(page.get_by_placeholder("Password").input_value()))
             page.screenshot(path="after_login.png", full_page=True)
 
-            # TODO: report page and export button (needs your screenshots)
-            raise Exception("Login done. Report steps not added yet.")
+            raise Exception("Login test finished. Report steps not added yet.")
         except Exception:
             page.screenshot(path="error.png", full_page=True)
             raise
@@ -52,14 +54,6 @@ def push_to_sheet():
     ws.update_acell("Z1", f"Last updated: {datetime.now():%d-%b-%Y %H:%M} UTC")
 
 if __name__ == "__main__":
-    for attempt in range(2):
-        try:
-            download_report()
-            push_to_sheet()
-            print("OK")
-            break
-        except Exception:
-            traceback.print_exc()
-            if attempt == 1:
-                raise
-            time.sleep(20)
+    download_report()
+    push_to_sheet()
+    print("OK")
