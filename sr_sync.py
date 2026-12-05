@@ -185,11 +185,16 @@ if __name__ == "__main__":
     for attempt in range(2):
         try:
             download_report()
-            push_to_sheet()
-            print("OK")
             break
-        except Exception:
-            traceback.print_exc()
+        except Exception as e:
+            print("DOWNLOAD ERROR:", repr(e), flush=True)
             if attempt == 1:
                 raise
             time.sleep(20)
+    try:
+        push_to_sheet()
+    except Exception as e:
+        print("SHEET ERROR TYPE:", type(e).__name__, flush=True)
+        print("SHEET ERROR TEXT:", str(e)[:800], flush=True)
+        raise
+    print("OK", flush=True)
