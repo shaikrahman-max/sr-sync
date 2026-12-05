@@ -1,12 +1,13 @@
 name: SR sync
 on:
-  # schedule:
-  #   - cron: "0 * * * *"
+  schedule:
+    - cron: "30 0,8,16 * * *"
   workflow_dispatch:
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +26,4 @@ jobs:
         with:
           name: screenshots
           path: "*.png"
+          if-no-files-found: ignore
