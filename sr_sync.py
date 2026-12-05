@@ -10,7 +10,7 @@ PASS = os.environ["PORTAL_PASS"]
 SHEET_ID = os.environ["SHEET_ID"]
 TAB = "SR_Data"
 FILE = "sr.xlsx"
-
+            print("USER length:", len(USER), "| PASS length:", len(PASS))
 def download_report():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -31,6 +31,8 @@ def download_report():
             page.wait_for_timeout(5000)
             print("URL after login:", page.url)
             print("Page text:", page.inner_text("body")[:500])
+            print("Login box length:", len(page.get_by_placeholder("Login Id").input_value()))
+            print("Password box length:", len(page.get_by_placeholder("Password").input_value()))
             page.screenshot(path="after_login.png", full_page=True)
 
             # TODO: report page and export button (needs your screenshots)
