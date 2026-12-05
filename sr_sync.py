@@ -128,6 +128,7 @@ def download_report():
         context = browser.new_context(
             viewport={"width": 1366, "height": 768},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+            timezone_id="Asia/Kolkata",
             accept_downloads=True,
         )
         page = context.new_page()
