@@ -166,6 +166,7 @@ def push_to_sheet():
     creds = json.loads(os.environ["GCP_CREDS"])
     sh = gspread.service_account_from_dict(creds).open_by_key(SHEET_ID)
     ws = sh.worksheet(TAB)
+    ws.resize(rows=len(df) + 200, cols=len(df.columns) + 2)
     ws.clear()
     ws.update([df.columns.tolist()] + df.values.tolist(), value_input_option="USER_ENTERED")
     try:
