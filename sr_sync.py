@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
 import pandas as pd
 import gspread
+from gspread.utils import rowcol_to_a1
 
 PORTAL_URL = "https://zenedspilot.zhl.in"
 USER = os.environ.get("PORTAL_USER", "")
@@ -11,6 +12,7 @@ SHEET_ID = os.environ.get("SHEET_ID", "")
 TAB = "SR_Data"
 LOG_TAB = "Sync_Log"
 FILE = "sr.xlsx"
+KEY_COLUMN = "SR ID"
 DAYS = 30  # number of days of data to download, counting today
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -163,30 +165,81 @@ def read_report():
     note = str(raw.iloc[0, 0]) if idx > 0 else ""
     return header, values, note
 
+def write_rows(ws, start_row, rows, chunk=1500):
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
+        ws.update(values=part, range_name=rowcol_to_a1(start_row + i, 1), value_input_option="USER_ENTERED")
+
 def push_to_sheet():
     header, values, note = read_report()
-    print("Rows:", len(values), "| Columns:", len(header))
+    print("Rows in download:", len(values), "| Columns:", len(header))
     if len(values) == 0:
         raise Exception("Downloaded file has no data rows, sheet not changed.")
+    if KEY_COLUMN not in header:
+        raise Exception(f"No '{KEY_COLUMN}' column in the downloaded file.")
+    id_idx = header.index(KEY_COLUMN)
+
     creds = json.loads(os.environ["GCP_CREDS"])
     sh = gspread.service_account_from_dict(creds).open_by_key(SHEET_ID)
     ws = sh.worksheet(TAB)
-    ws.resize(rows=len(values) + 200, cols=len(header) + 2)
-    ws.clear()
-    ws.update([header] + values, value_input_option="USER_ENTERED")
+
+    sheet_header = ws.row_values(1)
+    new_ids = {row[id_idx] for row in values}
+
+    if not any(sheet_header):
+        print("Sheet is empty: writing everything.")
+        ws.resize(rows=len(values) + 200, cols=len(header) + 2)
+        ws.clear()
+        write_rows(ws, 1, [header] + values)
+        replaced, added, total = 0, len(new_ids), len(values)
+    else:
+        if sheet_header[:len(header)] != header:
+            raise Exception("The column headers in the sheet differ from the portal file. Sheet not changed.")
+        ids = ws.col_values(id_idx + 1)
+        existing_ids = set(ids[1:])
+        matched = [r for r in range(2, len(ids) + 1) if ids[r - 1] in new_ids]
+        replaced = len(new_ids & existing_ids)
+        added = len(new_ids - existing_ids)
+
+        runs = []
+        for r in matched:
+            if runs and r == runs[-1][1] + 1:
+                runs[-1][1] = r
+            else:
+                runs.append([r, r])
+        if runs:
+            reqs = [{"deleteDimension": {"range": {"sheetId": ws.id, "dimension": "ROWS",
+                     "startIndex": a - 1, "endIndex": b}}} for a, b in reversed(runs)]
+            sh.batch_update({"requests": reqs})
+        print("Old rows removed:", len(matched))
+
+        last_row = len(ids) - len(matched)
+        start = last_row + 1
+        ws = sh.worksheet(TAB)
+        need_rows = start + len(values) + 200
+        if ws.row_count < need_rows:
+            ws.add_rows(need_rows - ws.row_count)
+        if ws.col_count < len(header) + 2:
+            ws.add_cols(len(header) + 2 - ws.col_count)
+        write_rows(ws, start, values)
+        total = last_row - 1 + len(values)
+
+    print(f"Updated SRs: {replaced} | New SRs: {added} | Data rows in sheet: {total}")
+
     try:
         log = sh.worksheet(LOG_TAB)
     except gspread.WorksheetNotFound:
-        log = sh.add_worksheet(title=LOG_TAB, rows=10, cols=3)
+        log = sh.add_worksheet(title=LOG_TAB, rows=12, cols=3)
     now = datetime.now(IST).strftime("%d-%b-%Y %H:%M")
-    log.update_acell("A1", "Last updated (IST)")
-    log.update_acell("B1", now)
-    log.update_acell("A2", "Rows")
-    log.update_acell("B2", len(values))
-    log.update_acell("A3", "Date range")
-    log.update_acell("B3", f"{START_STR} to {END_STR}")
-    log.update_acell("A4", "Portal note")
-    log.update_acell("B4", note[:300])
+    log.update(values=[
+        ["Last updated (IST)", now],
+        ["Rows in this download", len(values)],
+        ["Updated SRs (replaced)", replaced],
+        ["New SRs added", added],
+        ["Data rows in sheet", total],
+        ["Date range pulled", f"{START_STR} to {END_STR}"],
+        ["Portal note", note[:300]],
+    ], range_name="A1:B7")
 
 if __name__ == "__main__":
     for attempt in range(2):
