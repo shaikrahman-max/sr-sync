@@ -29,6 +29,26 @@ def log_response(r):
     except Exception:
         pass
 
+def shown(page, text, wait=3000):
+    end = time.time() + wait / 1000
+    while time.time() < end:
+        loc = page.get_by_text(text, exact=True)
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                return True
+        page.wait_for_timeout(250)
+    return False
+
+def first_visible(page, text, wait=15000):
+    end = time.time() + wait / 1000
+    while time.time() < end:
+        loc = page.get_by_text(text, exact=True)
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+        page.wait_for_timeout(300)
+    raise Exception(f"'{text}' is not visible on the page")
+
 def login(page):
     page.goto(f"{PORTAL_URL}/login", wait_until="networkidle", timeout=60000)
     page.wait_for_selector("input[type=password]", timeout=30000)
@@ -42,15 +62,40 @@ def login(page):
     page.get_by_role("button", name="Login").click()
     page.wait_for_url(lambda u: "login" not in u, timeout=40000)
     page.wait_for_load_state("networkidle")
+    first_visible(page, "MIS", wait=30000)
     page.wait_for_timeout(2000)
     print("Logged in. URL:", page.url)
 
 def open_sr_report(page):
-    page.get_by_text("MIS", exact=True).first.hover()
-    page.wait_for_timeout(800)
-    page.get_by_text("Operational Reports", exact=True).first.hover()
-    page.wait_for_timeout(800)
-    page.get_by_text("SR Report", exact=True).first.click()
+    mis = first_visible(page, "MIS")
+    try:
+        print("MIS element HTML:", mis.evaluate("e => e.parentElement.outerHTML")[:600])
+    except Exception:
+        pass
+
+    mis.hover()
+    if not shown(page, "Operational Reports"):
+        print("Hover did not open the menu, trying a click")
+        mis.click()
+        if not shown(page, "Operational Reports"):
+            print("Click did not open the menu, trying mouse movement")
+            box = mis.bounding_box()
+            page.mouse.move(box["x"] - 5, box["y"] + box["height"] / 2)
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=10)
+            if not shown(page, "Operational Reports", 4000):
+                raise Exception("MIS menu did not open")
+    page.screenshot(path="menu_open.png", full_page=True)
+
+    op = first_visible(page, "Operational Reports")
+    op.hover()
+    if not shown(page, "SR Report"):
+        print("Hover did not expand Operational Reports, trying a click")
+        op.click()
+        if not shown(page, "SR Report"):
+            raise Exception("SR Report option did not appear")
+    page.screenshot(path="menu_sr.png", full_page=True)
+
+    first_visible(page, "SR Report").click()
     page.wait_for_selector("text=Generate Report", timeout=30000)
     page.wait_for_timeout(2000)
     print("SR Report page opened. URL:", page.url)
