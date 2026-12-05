@@ -27,5 +27,5 @@ jobs:
           name: screenshots
           path: |
             error.png
+            before_login.png
             after_login.png
-          if-no-files-found: ignore
