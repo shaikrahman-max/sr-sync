@@ -1,4 +1,5 @@
 import os, json, time, traceback
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
 import pandas as pd
@@ -13,6 +14,8 @@ TAB = "SR_Data"
 LOG_TAB = "Sync_Log"
 FILE = "sr.xlsx"
 KEY_COLUMN = "SR ID"
+STATUS_COLUMN = "SR Status"
+CLOSED_STATUSES = {"close", "closed"}   # SRs with these statuses are never updated again
 DAYS = 30  # number of days of data to download, counting today
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -22,6 +25,9 @@ END_STR = today.strftime("%d %b %Y")
 
 print("USER length:", len(USER), "| PASS length:", len(PASS), "| SHEET_ID length:", len(SHEET_ID))
 print("Date range wanted:", START_STR, "->", END_STR)
+
+def is_closed(status):
+    return str(status).strip().lower() in CLOSED_STATUSES
 
 def log_response(r):
     try:
@@ -175,34 +181,67 @@ def push_to_sheet():
     print("Rows in download:", len(values), "| Columns:", len(header))
     if len(values) == 0:
         raise Exception("Downloaded file has no data rows, sheet not changed.")
-    if KEY_COLUMN not in header:
-        raise Exception(f"No '{KEY_COLUMN}' column in the downloaded file.")
+    for col in (KEY_COLUMN, STATUS_COLUMN):
+        if col not in header:
+            raise Exception(f"No '{col}' column in the downloaded file.")
     id_idx = header.index(KEY_COLUMN)
+    st_idx = header.index(STATUS_COLUMN)
+
+    # one row per SR ID from the download (if repeated, the last one wins)
+    new_rows = {}
+    for row in values:
+        if row[id_idx]:
+            new_rows[row[id_idx]] = row
+    print("Status values in download:", dict(Counter(r[st_idx] for r in new_rows.values())))
 
     creds = json.loads(os.environ["GCP_CREDS"])
     sh = gspread.service_account_from_dict(creds).open_by_key(SHEET_ID)
     ws = sh.worksheet(TAB)
-
     sheet_header = ws.row_values(1)
-    new_ids = {row[id_idx] for row in values}
+
+    skipped_closed = replaced = added = open_missing = dup = 0
 
     if not any(sheet_header):
         print("Sheet is empty: writing everything.")
-        ws.resize(rows=len(values) + 200, cols=len(header) + 2)
+        rows_out = list(new_rows.values())
+        ws.resize(rows=len(rows_out) + 200, cols=len(header) + 2)
         ws.clear()
-        write_rows(ws, 1, [header] + values)
-        replaced, added, total = 0, len(new_ids), len(values)
+        write_rows(ws, 1, [header] + rows_out)
+        added = len(rows_out)
+        total = len(rows_out)
     else:
         if sheet_header[:len(header)] != header:
             raise Exception("The column headers in the sheet differ from the portal file. Sheet not changed.")
+
         ids = ws.col_values(id_idx + 1)
-        existing_ids = set(ids[1:])
-        matched = [r for r in range(2, len(ids) + 1) if ids[r - 1] in new_ids]
-        replaced = len(new_ids & existing_ids)
-        added = len(new_ids - existing_ids)
+        sts = ws.col_values(st_idx + 1)
+
+        def status_at(r):
+            return sts[r - 1] if r - 1 < len(sts) else ""
+
+        seen, closed_ids = set(), set()
+        for r in range(2, len(ids) + 1):
+            sid = ids[r - 1]
+            if not sid:
+                continue
+            if sid in seen:
+                dup += 1
+            seen.add(sid)
+            if is_closed(status_at(r)):
+                closed_ids.add(sid)
+
+        # open SRs that are in the new download -> delete the old row
+        to_delete = [r for r in range(2, len(ids) + 1)
+                     if ids[r - 1] in new_rows and ids[r - 1] not in closed_ids]
+        replaced = len({ids[r - 1] for r in to_delete})
+        skipped_closed = len([sid for sid in new_rows if sid in closed_ids])
+        to_append = [row for sid, row in new_rows.items() if sid not in closed_ids]
+        added = len(to_append) - replaced
+        open_missing = len([r for r in range(2, len(ids) + 1)
+                            if ids[r - 1] and ids[r - 1] not in closed_ids and ids[r - 1] not in new_rows])
 
         runs = []
-        for r in matched:
+        for r in to_delete:
             if runs and r == runs[-1][1] + 1:
                 runs[-1][1] = r
             else:
@@ -210,36 +249,42 @@ def push_to_sheet():
         if runs:
             reqs = [{"deleteDimension": {"range": {"sheetId": ws.id, "dimension": "ROWS",
                      "startIndex": a - 1, "endIndex": b}}} for a, b in reversed(runs)]
-            sh.batch_update({"requests": reqs})
-        print("Old rows removed:", len(matched))
+            for i in range(0, len(reqs), 400):
+                sh.batch_update({"requests": reqs[i:i + 400]})
+        print("Old open rows removed:", len(to_delete))
 
-        last_row = len(ids) - len(matched)
+        last_row = len(ids) - len(to_delete)
         start = last_row + 1
         ws = sh.worksheet(TAB)
-        need_rows = start + len(values) + 200
+        need_rows = start + len(to_append) + 200
         if ws.row_count < need_rows:
             ws.add_rows(need_rows - ws.row_count)
         if ws.col_count < len(header) + 2:
             ws.add_cols(len(header) + 2 - ws.col_count)
-        write_rows(ws, start, values)
-        total = last_row - 1 + len(values)
+        if to_append:
+            write_rows(ws, start, to_append)
+        total = last_row - 1 + len(to_append)
 
-    print(f"Updated SRs: {replaced} | New SRs: {added} | Data rows in sheet: {total}")
+    print(f"Replaced (were open): {replaced} | New: {added} | Skipped (closed, unchanged): {skipped_closed} | "
+          f"Open SRs not in this download: {open_missing} | Duplicate SR IDs in sheet: {dup} | Data rows: {total}")
 
     try:
         log = sh.worksheet(LOG_TAB)
     except gspread.WorksheetNotFound:
-        log = sh.add_worksheet(title=LOG_TAB, rows=12, cols=3)
+        log = sh.add_worksheet(title=LOG_TAB, rows=15, cols=3)
     now = datetime.now(IST).strftime("%d-%b-%Y %H:%M")
     log.update(values=[
         ["Last updated (IST)", now],
-        ["Rows in this download", len(values)],
-        ["Updated SRs (replaced)", replaced],
+        ["Rows in this download", len(new_rows)],
+        ["Open SRs replaced", replaced],
         ["New SRs added", added],
+        ["Closed SRs left unchanged", skipped_closed],
+        ["Open SRs not in this download", open_missing],
+        ["Duplicate SR IDs in sheet", dup],
         ["Data rows in sheet", total],
         ["Date range pulled", f"{START_STR} to {END_STR}"],
         ["Portal note", note[:300]],
-    ], range_name="A1:B7")
+    ], range_name="A1:B10")
 
 if __name__ == "__main__":
     for attempt in range(2):
