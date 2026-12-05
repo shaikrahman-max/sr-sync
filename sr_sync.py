@@ -68,17 +68,10 @@ def login(page):
 
 def open_sr_report(page):
     mis = first_visible(page, "MIS")
-    try:
-        print("MIS element HTML:", mis.evaluate("e => e.parentElement.outerHTML")[:600])
-    except Exception:
-        pass
-
     mis.hover()
     if not shown(page, "Operational Reports"):
-        print("Hover did not open the menu, trying a click")
         mis.click()
         if not shown(page, "Operational Reports"):
-            print("Click did not open the menu, trying mouse movement")
             box = mis.bounding_box()
             page.mouse.move(box["x"] - 5, box["y"] + box["height"] / 2)
             page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=10)
@@ -89,7 +82,6 @@ def open_sr_report(page):
     op = first_visible(page, "Operational Reports")
     op.hover()
     if not shown(page, "SR Report"):
-        print("Hover did not expand Operational Reports, trying a click")
         op.click()
         if not shown(page, "SR Report"):
             raise Exception("SR Report option did not appear")
@@ -158,17 +150,30 @@ def download_report():
         finally:
             browser.close()
 
+def read_report():
+    # The portal's Excel has a long sentence in row 1, the real header in row 2.
+    raw = pd.read_excel(FILE, header=None)
+    hits = raw.index[raw.iloc[:, 0].astype(str).str.strip() == "S. No."]
+    if len(hits) == 0:
+        raise Exception("Could not find the header row (S. No.) in the downloaded file.")
+    idx = hits[0]
+    header = [str(c) for c in raw.iloc[idx].tolist()]
+    body = raw.iloc[idx + 1:]
+    values = [["" if pd.isna(v) else str(v) for v in row] for row in body.itertuples(index=False)]
+    note = str(raw.iloc[0, 0]) if idx > 0 else ""
+    return header, values, note
+
 def push_to_sheet():
-    df = pd.read_excel(FILE).fillna("").astype(str)
-    print("Rows:", len(df), "| Columns:", len(df.columns))
-    if len(df) == 0:
-        raise Exception("Downloaded file has no rows, sheet not changed.")
+    header, values, note = read_report()
+    print("Rows:", len(values), "| Columns:", len(header))
+    if len(values) == 0:
+        raise Exception("Downloaded file has no data rows, sheet not changed.")
     creds = json.loads(os.environ["GCP_CREDS"])
     sh = gspread.service_account_from_dict(creds).open_by_key(SHEET_ID)
     ws = sh.worksheet(TAB)
-    ws.resize(rows=len(df) + 200, cols=len(df.columns) + 2)
+    ws.resize(rows=len(values) + 200, cols=len(header) + 2)
     ws.clear()
-    ws.update([df.columns.tolist()] + df.values.tolist(), value_input_option="USER_ENTERED")
+    ws.update([header] + values, value_input_option="USER_ENTERED")
     try:
         log = sh.worksheet(LOG_TAB)
     except gspread.WorksheetNotFound:
@@ -177,9 +182,11 @@ def push_to_sheet():
     log.update_acell("A1", "Last updated (IST)")
     log.update_acell("B1", now)
     log.update_acell("A2", "Rows")
-    log.update_acell("B2", len(df))
+    log.update_acell("B2", len(values))
     log.update_acell("A3", "Date range")
     log.update_acell("B3", f"{START_STR} to {END_STR}")
+    log.update_acell("A4", "Portal note")
+    log.update_acell("B4", note[:300])
 
 if __name__ == "__main__":
     for attempt in range(2):
