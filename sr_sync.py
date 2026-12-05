@@ -13,23 +13,47 @@ FILE = "sr.xlsx"
 
 print("USER length:", len(USER), "| PASS length:", len(PASS), "| SHEET_ID length:", len(SHEET_ID))
 
+def set_value(box, value):
+    box.evaluate("""(el, v) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, v);
+        el.dispatchEvent(new Event('input', {bubbles: true}));
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+        el.dispatchEvent(new Event('blur', {bubbles: true}));
+    }""", value)
+
 def download_report():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_page(accept_downloads=True)
+        context = browser.new_context(
+            viewport={"width": 1366, "height": 768},
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+            accept_downloads=True,
+        )
+        page = context.new_page()
         try:
-            page.goto(f"{PORTAL_URL}/login", timeout=60000)
+            page.goto(f"{PORTAL_URL}/login", wait_until="networkidle", timeout=60000)
             page.wait_for_selector("input[type=password]", timeout=30000)
+            page.wait_for_timeout(3000)
 
-            login_box = page.get_by_placeholder("Login Id")
-            pass_box = page.get_by_placeholder("Password")
-            login_box.click()
-            login_box.type(USER, delay=80)
+            print("Inputs found:", page.locator("input").count())
+            print("Input HTML:", page.locator("input").evaluate_all("els => els.map(e => e.outerHTML)"))
+
+            user_box = page.locator("input:not([type=password]):visible").first
+            pass_box = page.locator("input[type=password]:visible").first
+
+            user_box.click()
+            page.keyboard.type(USER, delay=100)
             pass_box.click()
-            pass_box.type(PASS, delay=80)
+            page.keyboard.type(PASS, delay=100)
+            print("After typing -> login box:", len(user_box.input_value()), "| password box:", len(pass_box.input_value()))
 
-            print("Login box length:", len(login_box.input_value()))
-            print("Password box length:", len(pass_box.input_value()))
+            if len(user_box.input_value()) == 0:
+                set_value(user_box, USER)
+            if len(pass_box.input_value()) == 0:
+                set_value(pass_box, PASS)
+            print("After fallback -> login box:", len(user_box.input_value()), "| password box:", len(pass_box.input_value()))
+
             page.screenshot(path="before_login.png", full_page=True)
 
             page.get_by_role("button", name="Login").click()
