@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 import pandas as pd
 import gspread
 
-PORTAL_URL = "https://yourportal.com"      # change this
+PORTAL_URL = "https://zenedspilot.zhl.in"
 USER = os.environ["PORTAL_USER"]
 PASS = os.environ["PORTAL_PASS"]
 SHEET_ID = os.environ["SHEET_ID"]
@@ -17,15 +17,15 @@ def download_report():
         page = browser.new_page(accept_downloads=True)
         try:
             page.goto(f"{PORTAL_URL}/login", timeout=60000)
-            page.fill("#username", USER)          # change selectors
-            page.fill("#password", PASS)
-            page.click("button[type=submit]")
+            page.wait_for_selector("input[type=password]", timeout=30000)
+            page.locator("input[type=text]").first.fill(USER)
+            page.fill("input[type=password]", PASS)
+            page.get_by_role("button", name="Login").click()
             page.wait_for_load_state("networkidle")
+            page.screenshot(path="after_login.png", full_page=True)
 
-            page.goto(f"{PORTAL_URL}/reports/sr")
-            with page.expect_download(timeout=120000) as d:
-                page.click("text=Export to Excel")
-            d.value.save_as(FILE)
+            # TODO: report page and export button (needs your screenshots)
+            raise Exception("Login done. Report steps not added yet.")
         except Exception:
             page.screenshot(path="error.png", full_page=True)
             raise
@@ -41,7 +41,7 @@ def push_to_sheet():
     ws.update_acell("Z1", f"Last updated: {datetime.now():%d-%b-%Y %H:%M} UTC")
 
 if __name__ == "__main__":
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             download_report()
             push_to_sheet()
@@ -49,6 +49,6 @@ if __name__ == "__main__":
             break
         except Exception:
             traceback.print_exc()
-            if attempt == 2:
+            if attempt == 1:
                 raise
-            time.sleep(60)
+            time.sleep(20)
