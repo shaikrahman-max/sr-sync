@@ -58,6 +58,22 @@ def download_report():
 
             page.get_by_role("button", name="Login").click()
             page.wait_for_timeout(8000)
+                        def log_response(r):
+                try:
+                    if r.request.method in ("POST", "PUT"):
+                        print("Portal reply:", r.status, r.url)
+                        if r.status >= 400:
+                            print("Reply text:", r.text()[:300])
+                except Exception:
+                    pass
+            page.on("response", log_response)
+
+            page.get_by_role("button", name="Login").click()
+            try:
+                page.wait_for_url(lambda u: "login" not in u, timeout=40000)
+            except Exception:
+                print("Still on login page after 40 seconds")
+            page.wait_for_timeout(3000)
             print("URL after login:", page.url)
             print("Page text:", page.inner_text("body")[:500])
             page.screenshot(path="after_login.png", full_page=True)
