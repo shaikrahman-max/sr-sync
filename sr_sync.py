@@ -1,4 +1,4 @@
-import os, json, time, traceback
+import os, re, json, time, traceback
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
@@ -17,6 +17,12 @@ KEY_COLUMN = "SR ID"
 STATUS_COLUMN = "SR Status"
 CLOSED_STATUSES = {"close", "closed"}   # SRs with these statuses are never updated again
 DAYS = 30  # number of days of data to download, counting today
+
+# Columns shown as dates. Add more names to the list if needed,
+# for example: ["Call Land Time", "SR creation time", "Dispatched time", "SR closed time"]
+DATE_COLUMNS = ["Call Land Time"]
+DATE_FORMAT = "dd-mm-yyyy hh:mm:ss"
+ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$")
 
 IST = timezone(timedelta(hours=5, minutes=30))
 today = datetime.now(IST).date()
@@ -176,6 +182,28 @@ def write_rows(ws, start_row, rows, chunk=1500):
         part = rows[i:i + chunk]
         ws.update(values=part, range_name=rowcol_to_a1(start_row + i, 1), value_input_option="USER_ENTERED")
 
+def format_date_columns(ws, header):
+    for name in DATE_COLUMNS:
+        if name not in header:
+            print("Date column not found, skipped:", name)
+            continue
+        col = header.index(name) + 1
+        letter = re.sub(r"\d+", "", rowcol_to_a1(1, col))
+        # show the column as dd-mm-yyyy hh:mm:ss
+        ws.format(f"{letter}2:{letter}", {"numberFormat": {"type": "DATE_TIME", "pattern": DATE_FORMAT}})
+        # turn any old text cells (2026-12-05 16:59:49) into real date-times
+        cells = ws.col_values(col, value_render_option="UNFORMATTED_VALUE")
+        out, fixed = [], 0
+        for v in cells[1:]:
+            if isinstance(v, str) and ISO_DATETIME.match(v.strip()):
+                out.append([v.strip()])
+                fixed += 1
+            else:
+                out.append([v])
+        if fixed:
+            ws.update(values=out, range_name=f"{letter}2:{letter}{len(cells)}", value_input_option="USER_ENTERED")
+        print(f"Date format applied to '{name}' | text cells converted: {fixed}")
+
 def push_to_sheet():
     header, values, note = read_report()
     print("Rows in download:", len(values), "| Columns:", len(header))
@@ -267,6 +295,8 @@ def push_to_sheet():
 
     print(f"Replaced (were open): {replaced} | New: {added} | Skipped (closed, unchanged): {skipped_closed} | "
           f"Open SRs not in this download: {open_missing} | Duplicate SR IDs in sheet: {dup} | Data rows: {total}")
+
+    format_date_columns(ws, header)
 
     try:
         log = sh.worksheet(LOG_TAB)
